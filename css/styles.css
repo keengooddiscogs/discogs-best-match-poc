@@ -5394,3 +5394,12 @@ button {
 }
 /* master format chips (user): centered, 6px apart, wrap when they don't fit */
 .bm-chips { justify-content: center; flex-wrap: wrap; gap: 0 6px; height: auto; min-height: 44px; overflow-x: visible; }
+
+/* All versions picks (Figma 108:24585): a labeled container per pick, the
+   card outlined like BEST MATCH; no badges on the cards themselves. */
+.bm-vpick { background: #fff; border-radius: 9px; }
+.bm-vpick-head { display: flex; align-items: center; padding: 12px 10px; }
+.bm-vpick-head .t,
+.bm-vs-all { font-size: 14px; font-weight: 500; line-height: 1.2; letter-spacing: 2px; text-transform: uppercase; color: #000; }
+.bm-vpick .bm-vcard { border-radius: 8px; box-shadow: 0 0 0 1.5px #121212; }
+.bm-vs-all { margin: 0; padding: 8px 4px 0; }

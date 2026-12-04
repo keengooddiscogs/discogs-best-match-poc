@@ -424,7 +424,7 @@
   function soldTilesHTML() {
     var sold = soldPrices();
     function tile(label, v) { return '<div class="bm-sold-tile"><span class="k">' + label + '</span><span class="v">' + (sold ? soldMoney(v) : "—") + "</span></div>"; }
-    return tile("Low", sold && sold.low) + tile("Med", sold && sold.med) + tile("High", sold && sold.high);
+    return tile("Low", sold && sold.low) + tile("Typical", sold && sold.med) + tile("High", sold && sold.high);
   }
   function maShopLabel() {
     return maFormat
@@ -1289,8 +1289,8 @@
   // Operate on the real version list. Facets: format, country, release year,
   // format description; sort: year, for sale, price, rating, either order.
   var vsFilters = { formats: [], countries: [], years: [], descriptions: [] };
-  var vsSort = { by: "Price", order: "Low to high" }; // frame 60:39143 opens on "Sort: Price"
-  var VS_SORTS = ["Year", "For sale", "Price", "Rating"];
+  var vsSort = { by: "Most collected", order: "High to low" }; // Figma 108:24585: opens on "Sort: Most collected"
+  var VS_SORTS = ["Most collected", "Year", "For sale", "Price", "Rating"];
 
   function vsPasses(v) {
     var f = vsFilters;
@@ -1302,19 +1302,16 @@
   }
   function vsKey(v) {
     if (vsSort.by === "For sale") return v.copiesForSale || 0;
-    if (vsSort.by === "Price") return v.copiesForSale > 0 ? (v.salesLow || (v.priceDisplay && v.priceDisplay.typical) || 0) : null;
+    if (vsSort.by === "Most collected") return v.have || 0;
+    // Price sorts on the number the card shows ("about $X")
+    if (vsSort.by === "Price") return v.copiesForSale > 0 ? (bmAboutValue(v) || 0) : null;
     if (vsSort.by === "Rating") return v.rating || 0;
     return v.year || 0;
   }
   function vsVersions() {
     var asc = vsSort.order === "Low to high";
-    // Price sorts on the card's "from" price; versions with nothing for sale
-    // go last either way. On the untouched default view the two badged
-    // versions lead, as in the frame.
-    var pin = vsSort.by === "Price" && asc && !vsFilterCount() ? bmVersionBadges() : {};
+    // Versions with nothing for sale go last on a price sort either way.
     return allVersions().filter(vsPasses).sort(function (a, b) {
-      var pa = pin[a.id] ? (pin[a.id] === "Original" ? 0 : 1) : 2, pb = pin[b.id] ? (pin[b.id] === "Original" ? 0 : 1) : 2;
-      if (pa !== pb) return pa - pb;
       var ka = vsKey(a), kb = vsKey(b);
       if (ka === null || kb === null) return ka === kb ? 0 : ka === null ? 1 : -1;
       return asc ? ka - kb : kb - ka;
@@ -1334,34 +1331,56 @@
   function vsCardsHTML() {
     var list = vsVersions();
     if (!list.length) return '<p class="sr-hint vs-empty">No versions match these filters</p>';
-    return list.map(function (v) { return bmVersionCardHTML(v); }).join("");
+    // Untouched view: the picks lead, each in its own labeled container
+    // (same treatment as BEST MATCH on the copies list), then every other
+    // version under "All N versions". Any filter drops back to a flat list.
+    var picks = vsFilterCount() ? [] : bmVersionPicks();
+    if (!picks.length) return list.map(function (v) { return bmVersionCardHTML(v); }).join("");
+    var picked = {};
+    picks.forEach(function (p) { picked[p.version.id] = true; });
+    var total = (DATA.master && DATA.master.totalVersions) || list.length;
+    return (
+      picks.map(function (p) {
+        return '<div class="bm-vpick"><div class="bm-vpick-head"><span class="t">' + p.label + "</span></div>" + bmVersionCardHTML(p.version) + "</div>";
+      }).join("") +
+      '<p class="bm-vs-all">All ' + fmtN(total) + " versions</p>" +
+      list.filter(function (v) { return !picked[v.id]; }).map(function (v) { return bmVersionCardHTML(v); }).join("")
+    );
   }
 
-  // ---- Best Match "All versions" (frame 60:39143) ----
-  // Signal badges come from the real data: "Original" = the most-collected
-  // pressing from the earliest release year, "Most Collected" = the highest
-  // have-count overall (never the same card twice).
-  var bmBadgeMap = null;
-  function bmVersionBadges() {
-    if (bmBadgeMap) return bmBadgeMap;
-    bmBadgeMap = {};
-    var vs = DATA.versions.filter(function (v) { return v.year; });
-    if (!vs.length) return bmBadgeMap;
-    var firstYear = Math.min.apply(null, vs.map(function (v) { return v.year; }));
+  // ---- Best Match "All versions" (Figma 108:24585) ----
+  // Picks come from the real data. "Most collected" = the highest have-count
+  // overall; "Original" = the most-collected pressing from the earliest
+  // release year. When one pressing is both, it is a single combined pick.
+  var bmPickList = null;
+  function bmVersionPicks() {
+    if (bmPickList) return bmPickList;
+    bmPickList = [];
     var byHave = function (a, b) { return (b.have || 0) - (a.have || 0); };
-    var original = vs.filter(function (v) { return v.year === firstYear; }).sort(byHave)[0];
-    var collected = vs.filter(function (v) { return v !== original; }).sort(byHave)[0];
-    if (original) bmBadgeMap[original.id] = "Original";
-    if (collected && collected.have) bmBadgeMap[collected.id] = "Most Collected";
-    return bmBadgeMap;
+    var all = DATA.versions.slice().sort(byHave);
+    var collected = all[0] && all[0].have ? all[0] : null;
+    var dated = DATA.versions.filter(function (v) { return v.year; });
+    var firstYear = dated.length ? Math.min.apply(null, dated.map(function (v) { return v.year; })) : null;
+    var original = dated.filter(function (v) { return v.year === firstYear; }).sort(byHave)[0] || null;
+    if (collected && original && collected.id === original.id) {
+      bmPickList.push({ label: "Most collected \u00b7 Original", version: collected });
+    } else {
+      if (collected) bmPickList.push({ label: "Most collected", version: collected });
+      if (original) bmPickList.push({ label: "Original", version: original });
+    }
+    return bmPickList;
   }
-  function bmFromPrice(v) {
-    var n = v.salesLow || (v.priceDisplay && v.priceDisplay.typical);
-    return n ? "$" + Number(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : null;
+  // Display rule: version prices are never "from $X". "about $X" is the
+  // typical (median) price in whole dollars.
+  function bmAboutValue(v) {
+    return (v.priceDisplay && v.priceDisplay.typical) || v.salesMedian || null;
+  }
+  function bmAboutPrice(v) {
+    var n = bmAboutValue(v);
+    return n ? "$" + String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : null;
   }
   function bmVersionCardHTML(v) {
-    var badge = bmVersionBadges()[v.id];
-    var from = v.copiesForSale > 0 ? bmFromPrice(v) : null;
+    var about = v.copiesForSale > 0 ? bmAboutPrice(v) : null;
     var year = parseInt(v.year, 10) ? "<span>" + v.year + "</span>" + (v.edition ? "<span>" + esc(v.edition) + "</span>" : "") + '<span class="dot">\u2022</span>' : "";
     return (
       '<button class="bm-vcard tappable" data-action="version" data-version="' + esc(v.id) + '">' +
@@ -1377,9 +1396,8 @@
       "</span>" +
       '<span class="summary">' +
       '<span class="copies">' + (v.copiesForSale > 0 ? fmtN(v.copiesForSale) + (v.copiesForSale === 1 ? " copy" : " copies") + " for sale" : "None for sale") + "</span>" +
-      (from ? '<span class="from">from <b>' + from + "</b></span>" : "") +
+      (about ? '<span class="from">about <b>' + about + "</b></span>" : "") +
       "</span>" +
-      (badge ? '<span class="bm-signal">' + badge + "</span>" : "") +
       "</button>"
     );
   }
