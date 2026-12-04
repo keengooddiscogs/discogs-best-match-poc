@@ -1311,7 +1311,8 @@
   function vsVersions() {
     var asc = vsSort.order === "Low to high";
     // Versions with nothing for sale go last on a price sort either way.
-    return allVersions().filter(vsPasses).sort(function (a, b) {
+    // Best Match on: only versions in the buyer's format with a copy that fits.
+    return allVersions().filter(function (v) { return vsPasses(v) && (!bm.on || vsBmVisible(v)); }).sort(function (a, b) {
       var ka = vsKey(a), kb = vsKey(b);
       if (ka === null || kb === null) return ka === kb ? 0 : ka === null ? 1 : -1;
       return asc ? ka - kb : kb - ka;
@@ -1334,41 +1335,80 @@
     // Untouched view: the picks lead, each in its own labeled container
     // (same treatment as BEST MATCH on the copies list), then every other
     // version under "All N versions". Any filter drops back to a flat list.
-    var picks = vsFilterCount() ? [] : bmVersionPicks();
-    if (!picks.length) return list.map(function (v) { return bmVersionCardHTML(v); }).join("");
+    var picks = vsFilterCount() ? [] : bmVersionPicks(list);
     var picked = {};
     picks.forEach(function (p) { picked[p.version.id] = true; });
     var total = (DATA.master && DATA.master.totalVersions) || list.length;
-    return (
-      picks.map(function (p) {
-        return '<div class="bm-vpick"><div class="bm-vpick-head"><span class="t">' + p.label + "</span></div>" + bmVersionCardHTML(p.version) + "</div>";
-      }).join("") +
-      '<p class="bm-vs-all">All ' + fmtN(total) + " versions</p>" +
-      list.filter(function (v) { return !picked[v.id]; }).map(function (v) { return bmVersionCardHTML(v); }).join("")
-    );
+    var html = picks.length
+      ? picks.map(function (p) {
+          return '<div class="bm-vpick"><div class="bm-vpick-head"><span class="t">' + p.label + "</span></div>" + bmVersionCardHTML(p.version) + "</div>";
+        }).join("") +
+        '<p class="bm-vs-all">' + (bm.on ? fmtN(list.length) + " versions that fit" : "All " + fmtN(total) + " versions") + "</p>" +
+        list.filter(function (v) { return !picked[v.id]; }).map(function (v) { return bmVersionCardHTML(v); }).join("")
+      : list.map(function (v) { return bmVersionCardHTML(v); }).join("");
+    // Best Match on: the versions it filtered out sit behind one card
+    var hidden = bm.on ? allVersions().filter(vsPasses).length - list.length : 0;
+    if (hidden > 0) {
+      html +=
+        '<div class="bm-outside">' +
+        '<span class="lg"><b>' + fmtN(hidden) + " more " + (hidden === 1 ? "version" : "versions") + "</b><span>No copy that fits your Best Match</span></span>" +
+        '<button class="bm-mini-pill tappable" data-action="bm-show-all"><span class="surface">Show all</span></button>' +
+        "</div>";
+    }
+    return html;
+  }
+
+  // ---- Best Match on the versions screen ----
+  // Format: the tuned format, else the one picked on the master page.
+  // Copies that fit: listings are grouped by format / condition / country,
+  // not by version, so each version's count is its copies for sale scaled by
+  // the share of that format's copies meeting the condition and ships-from
+  // picks. Representational, and consistent with the copies list. Price is
+  // not applied here (the groups carry no price).
+  function vsBmFormat() {
+    var f = bm.prefs.format;
+    if (f) return f === "All" ? null : f;
+    return maFormat || null;
+  }
+  function vsBmRatio(format) {
+    var grades = BM_COND[bm.prefs.condition].grades, countries = bm.prefs.countries;
+    function share(match) {
+      var all = 0, fit = 0;
+      DATA.listings.forEach(function (l) {
+        if (!match(l)) return;
+        var k = l.n || 1; all += k;
+        if ((!grades.length || grades.indexOf(l.condition) !== -1) && (!countries.length || countries.indexOf(l.country) !== -1)) fit += k;
+      });
+      return all ? fit / all : null;
+    }
+    var r = share(function (l) { return l.format === format; });
+    return r === null ? (share(function () { return true; }) || 0) : r;
+  }
+  function vsBmFit(v) { return Math.round((v.copiesForSale || 0) * vsBmRatio(v.format)); }
+  function vsBmVisible(v) {
+    var f = vsBmFormat();
+    return (!f || v.format === f) && vsBmFit(v) > 0;
   }
 
   // ---- Best Match "All versions" (Figma 108:24585) ----
   // Picks come from the real data. "Most collected" = the highest have-count
   // overall; "Original" = the most-collected pressing from the earliest
   // release year. When one pressing is both, it is a single combined pick.
-  var bmPickList = null;
-  function bmVersionPicks() {
-    if (bmPickList) return bmPickList;
-    bmPickList = [];
+  function bmVersionPicks(pool) {
+    var out = [];
     var byHave = function (a, b) { return (b.have || 0) - (a.have || 0); };
-    var all = DATA.versions.slice().sort(byHave);
+    var all = pool.slice().sort(byHave);
     var collected = all[0] && all[0].have ? all[0] : null;
-    var dated = DATA.versions.filter(function (v) { return v.year; });
+    var dated = pool.filter(function (v) { return v.year; });
     var firstYear = dated.length ? Math.min.apply(null, dated.map(function (v) { return v.year; })) : null;
     var original = dated.filter(function (v) { return v.year === firstYear; }).sort(byHave)[0] || null;
     if (collected && original && collected.id === original.id) {
-      bmPickList.push({ label: "Most collected \u00b7 Original", version: collected });
+      out.push({ label: "Most collected \u00b7 Original", version: collected });
     } else {
-      if (collected) bmPickList.push({ label: "Most collected", version: collected });
-      if (original) bmPickList.push({ label: "Original", version: original });
+      if (collected) out.push({ label: "Most collected", version: collected });
+      if (original) out.push({ label: "Original", version: original });
     }
-    return bmPickList;
+    return out;
   }
   // Display rule: version prices are never "from $X". "about $X" is the
   // typical (median) price in whole dollars.
@@ -1395,7 +1435,10 @@
       "</span>" +
       "</span>" +
       '<span class="summary">' +
-      '<span class="copies">' + (v.copiesForSale > 0 ? fmtN(v.copiesForSale) + (v.copiesForSale === 1 ? " copy" : " copies") + " for sale" : "None for sale") + "</span>" +
+      '<span class="copies">' + (v.copiesForSale > 0
+        ? (bm.on ? fmtN(vsBmFit(v)) + " of " + fmtN(v.copiesForSale) + (v.copiesForSale === 1 ? " copy fits" : " copies fit")
+          : fmtN(v.copiesForSale) + (v.copiesForSale === 1 ? " copy" : " copies") + " for sale")
+        : "None for sale") + "</span>" +
       (about ? '<span class="from">about <b>' + about + "</b></span>" : "") +
       "</span>" +
       "</button>"
@@ -1411,6 +1454,9 @@
       '<button class="bm-pill tappable' + (n ? " applied" : "") + '" data-action="vs-filters">' +
       '<span class="surface"><span class="label">Filters</span><img class="trail" src="shared/assets/bm-filter.svg" alt="" /></span>' +
       (n ? '<span class="badge">' + n + "</span>" : "") +
+      "</button>" +
+      '<button class="bm-pill bm-pill-switch tappable' + (bm.on ? " on" : "") + '" data-action="bm-toggle" role="switch" aria-checked="' + (bm.on ? "true" : "false") + '">' +
+      '<span class="surface"><span class="label">Best Match</span><span class="bm-switch"><span class="knob"></span></span></span>' +
       "</button>" +
       '<button class="bm-pill tappable" data-action="vs-sort">' +
       '<span class="surface"><span class="label"><span class="pre">Sort:</span> ' + esc(vsSort.by) + '</span><img class="trail" src="shared/assets/bm-sort.svg" alt="" /></span>' +
@@ -3423,6 +3469,7 @@
   function bmRefreshAll() {
     refreshFilterSheet(); // also refreshes the shop list, pills and badge
     if (sheetEl) initFsSlider();
+    refreshVersionsList(); // the versions screen carries the same switch
   }
   function setBestMatch(on) {
     if (on) {
